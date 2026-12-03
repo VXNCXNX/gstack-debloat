@@ -82,10 +82,9 @@ jobs:
         working-directory: ${{ runner.temp }}/gstack
         run: bun test test/gen-skill-docs.test.ts test/gstack-skill-start.test.ts
 
-  # Separate from `strip`: extract-skills.sh lags upstream on its own schedule.
-  # Since gstack v1.94 (Nov 2026) its --check refuses the output (a shared
-  # sections/preamble.md and bin/ helper calls that need a full install), and
-  # that must not hide whether the strip itself still works.
+  # Separate from `strip`: extract-skills.sh lags upstream on its own schedule
+  # (gstack v1.94, Nov 2026, broke it until the 2026-12-03 update), and that
+  # must not hide whether the strip itself still works.
   extract:
     runs-on: ubuntu-latest
     permissions:

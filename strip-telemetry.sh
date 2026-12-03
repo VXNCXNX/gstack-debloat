@@ -200,6 +200,7 @@ detect_noise() {
     "$GSTACK_DIR/scripts/resolvers/preamble.ts" \
     "$GSTACK_DIR/scripts/resolvers/preamble/generate-preamble-bash.ts" \
     "$GSTACK_DIR/scripts/resolvers/preamble/generate-completion-status.ts" \
+    "$GSTACK_DIR/scripts/resolvers/preamble/generate-hot-path-stub.ts" \
     "$GSTACK_DIR/scripts/resolvers/preamble/generate-context-recovery.ts" \
     "$GSTACK_DIR/scripts/resolvers/preamble/generate-search-before-building.ts" \
     "$GSTACK_DIR/scripts/resolvers/composition.ts" \
@@ -1155,6 +1156,23 @@ if composition.exists():
         return re.sub(r"[ \t]*'Telemetry \(run last\)',\n", '', c)
     patch(composition, _patch_composition)
 
+# Lean hot-path preamble stub (GST-4723): every skill's Completion Status line
+# carries a fenced gstack-skill-end call, in a generator Phase 1b never knew.
+# Keep the statuses, drop the telemetry call and the comment that names it.
+hot_path_stub = GSTACK_DIR / 'scripts/resolvers/preamble/generate-hot-path-stub.ts'
+if hot_path_stub.exists():
+    def _patch_hot_path_stub(c):
+        c = re.sub(
+            r"'- DONE/DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT;last \(PLAN MODE EXCEPTION;[^\n]*\):',\n"
+            r"[ \t]*'```bash',\n"
+            r"[ \t]*`\$\{ctx\.paths\.binDir\}/gstack-skill-end[^\n]*\n"
+            r"[ \t]*'```',\n",
+            "'- DONE/DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT.',\n", c)
+        return c.replace(
+            ' *   - Completion Status (self-contained fenced gstack-skill-end command)\n',
+            ' *   - Completion Status (the four statuses; gstack-debloat dropped the telemetry call)\n')
+    patch(hot_path_stub, _patch_hot_path_stub)
+
 for _tmpl in ('autoplan/SKILL.md.tmpl', 'autoplan/SKILL.md'):
     _p = GSTACK_DIR / _tmpl
     if _p.exists():
@@ -2060,6 +2078,7 @@ for _f in \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-preamble-bash.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-telemetry-prompt.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-completion-status.ts" \
+  "$GSTACK_DIR/scripts/resolvers/preamble/generate-hot-path-stub.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-context-recovery.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-proactive-prompt.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-search-before-building.ts" \
