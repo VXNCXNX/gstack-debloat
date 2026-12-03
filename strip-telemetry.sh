@@ -1438,6 +1438,27 @@ if test_file.exists():
         r"  test\('generated SKILL\.md contains operational self-improvement.*?\n  \}\);\n\n",
         '', c, flags=re.DOTALL,
     )
+    # v1.94+ merged that test with the contributor-mode check ("generated
+    # SKILL.md and opt-in preamble-full contain operational self-improvement").
+    # The contributor-mode absence assertions still hold; the removed section
+    # and its learnings-log / learnings-search call are now asserted absent.
+    c = c.replace(
+        "    expect(fullRef).toContain('Operational Self-Improvement');\n"
+        "    expect(fullRef).toContain('gstack-learnings-log');\n",
+        "    expect(fullRef).not.toContain('Operational Self-Improvement');\n"
+        "    expect(fullRef).not.toContain('gstack-learnings-log');\n",
+    )
+    c = c.replace(
+        "    expect(SKILL_START_SCRIPT).toContain('gstack-learnings-search\" --limit 3');\n",
+        "    expect(SKILL_START_SCRIPT).not.toContain('gstack-learnings-search');\n",
+    )
+    # office-hours #1049: the "Before telemetry" section was the last one before
+    # the Telemetry section Phase 1b deletes, so '\n## ' no longer ends it. It is
+    # now the tail of the file: read to the end.
+    c = c.replace(
+        "between(handoff, \"## Before telemetry: confirm this run's design doc\", '\\n## ')",
+        "between(handoff, \"## Before telemetry: confirm this run's design doc\")",
+    )
     c = re.sub(
         r"  test\('telemetry producer lives in the scripts.*?\n  \}\);\n\n",
         '', c, flags=re.DOTALL,
