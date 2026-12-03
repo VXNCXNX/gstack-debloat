@@ -200,6 +200,7 @@ detect_noise() {
     "$GSTACK_DIR/scripts/resolvers/preamble.ts" \
     "$GSTACK_DIR/scripts/resolvers/preamble/generate-preamble-bash.ts" \
     "$GSTACK_DIR/scripts/resolvers/preamble/generate-completion-status.ts" \
+    "$GSTACK_DIR/scripts/resolvers/preamble/generate-hot-path-stub.ts" \
     "$GSTACK_DIR/scripts/resolvers/preamble/generate-context-recovery.ts" \
     "$GSTACK_DIR/scripts/resolvers/preamble/generate-search-before-building.ts" \
     "$GSTACK_DIR/scripts/resolvers/composition.ts" \
@@ -1155,7 +1156,26 @@ if composition.exists():
         return re.sub(r"[ \t]*'Telemetry \(run last\)',\n", '', c)
     patch(composition, _patch_composition)
 
-for _tmpl in ('autoplan/SKILL.md.tmpl', 'autoplan/SKILL.md'):
+# Lean hot-path preamble stub (GST-4723): every skill's Completion Status line
+# carries a fenced gstack-skill-end call, in a generator Phase 1b never knew.
+# Keep the statuses, drop the telemetry call and the comment that names it.
+hot_path_stub = GSTACK_DIR / 'scripts/resolvers/preamble/generate-hot-path-stub.ts'
+if hot_path_stub.exists():
+    def _patch_hot_path_stub(c):
+        c = re.sub(
+            r"'- DONE/DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT;last \(PLAN MODE EXCEPTION;[^\n]*\):',\n"
+            r"[ \t]*'```bash',\n"
+            r"[ \t]*`\$\{ctx\.paths\.binDir\}/gstack-skill-end[^\n]*\n"
+            r"[ \t]*'```',\n",
+            "'- DONE/DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT.',\n", c)
+        return c.replace(
+            ' *   - Completion Status (self-contained fenced gstack-skill-end command)\n',
+            ' *   - Completion Status (the four statuses; gstack-debloat dropped the telemetry call)\n')
+    patch(hot_path_stub, _patch_hot_path_stub)
+
+# v1.94+ moved the section list into autoplan/sections/intake-and-preflight.md.
+for _tmpl in ('autoplan/SKILL.md.tmpl', 'autoplan/SKILL.md',
+              'autoplan/sections/intake-and-preflight.md.tmpl', 'autoplan/sections/intake-and-preflight.md'):
     _p = GSTACK_DIR / _tmpl
     if _p.exists():
         _c = _p.read_text(encoding='utf-8')
@@ -1239,9 +1259,18 @@ TELEMETRY_STEP_PROSE = {
     ],
     'plan-eng-review/sections/review-sections.md.tmpl': [
         ('Only after both pass, run success telemetry and cache refresh;', 'Only after both pass, run cache refresh;'),
+        ('Only after both pass, run success telemetry and cache refresh below;', 'Only after both pass, run cache refresh below;'),
         (' Review operational learnings\nper preamble; use Capture Learnings below for other discoveries. Never log twice.', ''),
     ],
 }
+# v1.94+ moved the completion prose from each SKILL.md.tmpl into its
+# sections/review-sections.md(.tmpl), word for word. Apply the SKILL rows there too,
+# to the template and to its checked-in render.
+for _skill in ('plan-ceo-review', 'plan-eng-review'):
+    _rows = TELEMETRY_STEP_PROSE[f'{_skill}/SKILL.md.tmpl']
+    _sec = TELEMETRY_STEP_PROSE.setdefault(f'{_skill}/sections/review-sections.md.tmpl', [])
+    _sec.extend(r for r in _rows if r not in _sec)
+    TELEMETRY_STEP_PROSE[f'{_skill}/sections/review-sections.md'] = list(_sec)
 def _rewrite_table(rows):
     def _fn(c):
         for _old, _new in rows:
@@ -1408,6 +1437,27 @@ if test_file.exists():
     c = re.sub(
         r"  test\('generated SKILL\.md contains operational self-improvement.*?\n  \}\);\n\n",
         '', c, flags=re.DOTALL,
+    )
+    # v1.94+ merged that test with the contributor-mode check ("generated
+    # SKILL.md and opt-in preamble-full contain operational self-improvement").
+    # The contributor-mode absence assertions still hold; the removed section
+    # and its learnings-log / learnings-search call are now asserted absent.
+    c = c.replace(
+        "    expect(fullRef).toContain('Operational Self-Improvement');\n"
+        "    expect(fullRef).toContain('gstack-learnings-log');\n",
+        "    expect(fullRef).not.toContain('Operational Self-Improvement');\n"
+        "    expect(fullRef).not.toContain('gstack-learnings-log');\n",
+    )
+    c = c.replace(
+        "    expect(SKILL_START_SCRIPT).toContain('gstack-learnings-search\" --limit 3');\n",
+        "    expect(SKILL_START_SCRIPT).not.toContain('gstack-learnings-search');\n",
+    )
+    # office-hours #1049: the "Before telemetry" section was the last one before
+    # the Telemetry section Phase 1b deletes, so '\n## ' no longer ends it. It is
+    # now the tail of the file: read to the end.
+    c = c.replace(
+        "between(handoff, \"## Before telemetry: confirm this run's design doc\", '\\n## ')",
+        "between(handoff, \"## Before telemetry: confirm this run's design doc\")",
     )
     c = re.sub(
         r"  test\('telemetry producer lives in the scripts.*?\n  \}\);\n\n",
@@ -2060,6 +2110,7 @@ for _f in \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-preamble-bash.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-telemetry-prompt.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-completion-status.ts" \
+  "$GSTACK_DIR/scripts/resolvers/preamble/generate-hot-path-stub.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-context-recovery.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-proactive-prompt.ts" \
   "$GSTACK_DIR/scripts/resolvers/preamble/generate-search-before-building.ts" \
