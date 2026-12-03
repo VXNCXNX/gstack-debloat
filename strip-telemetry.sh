@@ -1173,7 +1173,9 @@ if hot_path_stub.exists():
             ' *   - Completion Status (the four statuses; gstack-debloat dropped the telemetry call)\n')
     patch(hot_path_stub, _patch_hot_path_stub)
 
-for _tmpl in ('autoplan/SKILL.md.tmpl', 'autoplan/SKILL.md'):
+# v1.94+ moved the section list into autoplan/sections/intake-and-preflight.md.
+for _tmpl in ('autoplan/SKILL.md.tmpl', 'autoplan/SKILL.md',
+              'autoplan/sections/intake-and-preflight.md.tmpl', 'autoplan/sections/intake-and-preflight.md'):
     _p = GSTACK_DIR / _tmpl
     if _p.exists():
         _c = _p.read_text(encoding='utf-8')
@@ -1257,9 +1259,18 @@ TELEMETRY_STEP_PROSE = {
     ],
     'plan-eng-review/sections/review-sections.md.tmpl': [
         ('Only after both pass, run success telemetry and cache refresh;', 'Only after both pass, run cache refresh;'),
+        ('Only after both pass, run success telemetry and cache refresh below;', 'Only after both pass, run cache refresh below;'),
         (' Review operational learnings\nper preamble; use Capture Learnings below for other discoveries. Never log twice.', ''),
     ],
 }
+# v1.94+ moved the completion prose from each SKILL.md.tmpl into its
+# sections/review-sections.md(.tmpl), word for word. Apply the SKILL rows there too,
+# to the template and to its checked-in render.
+for _skill in ('plan-ceo-review', 'plan-eng-review'):
+    _rows = TELEMETRY_STEP_PROSE[f'{_skill}/SKILL.md.tmpl']
+    _sec = TELEMETRY_STEP_PROSE.setdefault(f'{_skill}/sections/review-sections.md.tmpl', [])
+    _sec.extend(r for r in _rows if r not in _sec)
+    TELEMETRY_STEP_PROSE[f'{_skill}/sections/review-sections.md'] = list(_sec)
 def _rewrite_table(rows):
     def _fn(c):
         for _old, _new in rows:
