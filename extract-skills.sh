@@ -356,6 +356,13 @@ TEXT_EDITS = [
     # the handoff's telemetry calls are deleted, so the prose that told the agent to run them goes too
     (r', log the handoff, then invoke\nthe chosen skill via the \*\*Skill tool\*\* \(it auto-discovers the design doc\)\. In both log\ncommands, replace `SESSION_ID` with the value the skill-start output echoed:\n(?:On D, log declined and stop:\n)?',
      ', invoke\nthe chosen skill via the **Skill tool** (it auto-discovers the design doc).\nOn D, stop.\n'),
+    # v1.107+ opt-in packs: the handoff filters its options by which skills are installed.
+    # That rule stays (standalone, only the extracted skills exist); the pack names and
+    # the `./setup --add-include` hint for getting a missing one do not apply here.
+    (r' \(for example, `/[a-z-]+` is in the opt-in `[a-z-]+`\s+pack and is absent on a default Core-10 install\)', ''),
+    (r', and note how to add it without replacing\s+saved packs: `\./setup --add-include [a-z-]+`', ''),
+    (r' \(or add `/[a-z-]+` without replacing saved packs: `\./setup --add-include [a-z-]+`\)', ''),
+    (r'(?<=; otherwise omit [A-Z]) and note `\./setup --add-include [a-z-]+`', ''),
     # what to fill into a review-log record whose call was deleted
     (r'(?m)^Substitute: TIMESTAMP .*?(?=^\d+\. )', ''),
     (r'(?m)^STATUS="clean" requires a completed review[^\n]*\n', ''),
@@ -733,8 +740,12 @@ def patch_templates(src, skills):
         # <skill>/sections/preamble.md that the rendered SKILL.md tells the agent
         # to Read. {{PREAMBLE}} is replaced below, so nothing points at the file
         # any more and the strip would not regenerate it: drop the stale copy.
+        # What marks it is a generated banner with no template of its own. The
+        # banner's wording is not stable: it named scripts/resolvers/preamble-hoist.ts
+        # through v1.106, and reads "AUTO-GENERATED from hoist" since the lean header.
         shared = os.path.join(src, skill, 'sections', 'preamble.md')
-        if os.path.isfile(shared) and 'preamble-hoist' in open(shared, errors='replace').read(400):
+        if (os.path.isfile(shared) and not os.path.isfile(shared + '.tmpl')
+                and open(shared, errors='replace').read(400).lstrip().startswith('<!-- AUTO-GENERATED')):
             os.remove(shared)
         for p in skill_templates(src, skill):
             text = open(p).read()

@@ -240,11 +240,27 @@ detect_noise() {
     | grep -vE '/bin/[^/:]+:[0-9]+:[[:space:]]*#' | cut -d: -f1 | LC_ALL=C sort -u || true
 }
 
+# Every skill runs bin/gstack-skill-start first, so a strip that leaves it
+# unparseable breaks all of them while the marker greps stay quiet. That is a
+# real outcome: on v1.107 three patterns took a call from the middle of its
+# line and left `if ...; then` directly above `fi`. Prints bash's error.
+skill_start_parse_error() {
+  local _ss="$GSTACK_DIR/bin/gstack-skill-start" _err
+  [ -f "$_ss" ] || return 0
+  _err=$(bash -n "$_ss" 2>&1) || printf '%s\n' "$_err" | head -5
+}
+
 if [ "$MODE" = "check" ]; then
   _hits=$(detect_noise)
   if [ -n "$_hits" ]; then
     echo "strip-telemetry: NOISE PRESENT in $(printf '%s\n' "$_hits" | wc -l | tr -d ' ') file(s):" >&2
     printf '%s\n' "$_hits" >&2
+    exit 1
+  fi
+  _parse_err=$(skill_start_parse_error)
+  if [ -n "$_parse_err" ]; then
+    echo "strip-telemetry: bin/gstack-skill-start does not parse:" >&2
+    printf '%s\n' "$_parse_err" >&2
     exit 1
   fi
   echo "strip-telemetry: clean -- no telemetry/update-check/promo markers found"
@@ -506,6 +522,16 @@ if tel_prompt.exists():
 completion = GSTACK_DIR / 'scripts/resolvers/preamble/generate-completion-status.ts'
 if completion.exists():
     def _patch_completion(c):
+        # v1.106.6 (GST-5013) holds the section in a constant, behind the
+        # operational_learnings toggle, declared ABOVE the "Completion Status
+        # Protocol" text. Empty the constant first: the heading-to-heading
+        # regex below would otherwise run from inside it to "## Telemetry" and
+        # take the status protocol and the function's `return` with it.
+        c = re.sub(
+            r"(const operationalSelfImprovement = )ctx\.operationalLearnings === false \? '' : `\n"
+            r"\n## Operational Self-Improvement\n.*?(?<!\\)`;\n",
+            r"\1'';\n", c, flags=re.DOTALL,
+        )
         # v1.71 split generatePlanModeInfo out to the top of the file, so the
         # "Operational Self-Improvement" block no longer runs into "## Plan Mode
         # Safe Operations" -- it now runs into "## Telemetry (run last)". Accept
@@ -676,11 +702,15 @@ for _rl_tmpl in [
 
 learn_tmpl = GSTACK_DIR / 'learn/SKILL.md.tmpl'
 if learn_tmpl.exists():
+    # gstack v1.106.6 (GST-5013) ends every catalog description with "(gstack)"
+    # and its suite fails a skill without it. Carry the tag when the template
+    # being replaced has it (true again on a re-run, from this text).
+    _tag = ' (gstack)' if '(gstack)' in learn_tmpl.read_text(encoding='utf-8').split('\n---\n', 1)[0] else ''
     learn_tmpl.write_text(
         "---\nname: learn\npreamble-tier: 2\nversion: 1.0.0\n"
         "description: |\n"
         "  Legacy skill name retained for compatibility. Learnings storage is disabled\n"
-        "  by gstack-debloat, so this skill explains there is no persisted memory.\n"
+        "  by gstack-debloat, so this skill explains there is no persisted memory." + _tag + "\n"
         "triggers:\n  - show learnings\n  - what have we learned\nallowed-tools:\n  - Read\n---\n\n"
         "{{PREAMBLE}}\n\n# Project Learnings Manager\n\n"
         "gstack-debloat disables the learnings system entirely.\n\n"
@@ -949,26 +979,25 @@ print("  patched generator sources", file=sys.stderr)
 
 skill_start = GSTACK_DIR / 'bin/gstack-skill-start'
 if skill_start.exists():
+    # Every pattern below takes WHOLE lines (`^[ \t]*` under re.MULTILINE). A
+    # pattern that starts mid-line keeps the indent and joins it to the next
+    # line: on gstack v1.107+ that turned three calls into `if ...; then` +
+    # `      fi`, i.e. a script bash refuses to parse.
+    _EMPTY_IF = re.compile(r'^[ \t]*if [^\n]*; then\n[ \t]*fi\n', re.MULTILINE)
+
     def _patch_skill_start(c):
         # Auto update-check on every skill invocation (network call + echoed
         # output). Keep the variable defined: the upgrade-flow instruction block
         # below is gated on `[ -n "$_UPD" ]`, so an empty value disables it
         # without touching the opt-in /gstack-upgrade --force path.
-        # The guard condition varies by release (v1.71 `!= "spawned"`, v1.91
-        # `"$_NO_HUMAN" != "yes"`). Match any: the second regex below would
-        # otherwise strip the body alone and leave an empty `if ... fi`.
+        # The guard around it varies by release (v1.71 `!= "spawned"`, v1.91
+        # `"$_NO_HUMAN" != "yes"`, v1.107 a nested `"$_SS_LAB_ACTIVE" -eq 0`
+        # next to the workflow-lease touch, which stays). Take the two lines;
+        # the guard goes with the other emptied ones at the end.
         c = re.sub(
-            r'_UPD=""\n'
-            r'if \[ [^\n]*\]; then\n'
-            r'[ \t]*_UPD=\$\("\$_BIN/gstack-update-check"[^\n]*\n'
-            r'(?:[ \t]*\[ -n "\$_UPD" \][^\n]*\n)?'
-            r'fi\n',
-            '_UPD=""\n', c,
-        )
-        c = re.sub(
-            r'_UPD=\$\("\$_BIN/gstack-update-check"[^\n]*\n'
+            r'^[ \t]*_UPD=\$\("\$_BIN/gstack-update-check"[^\n]*\n'
             r'(?:[ \t]*\[ -n "\$_UPD" \][^\n]*\n)?',
-            '', c,
+            '', c, flags=re.MULTILINE,
         )
 
         # Telemetry config read + consent marker. _TEL_START survives because
@@ -979,6 +1008,14 @@ if skill_start.exists():
             r'_TEL_PROMPTED=\$\(\[ -f "\$_GH/\.telemetry-prompted"[^\n]*\n',
             '', c,
         )
+        # v1.107 (#5154) reads the setting from the batched config when it is
+        # loaded and tests the marker without a subshell.
+        c = re.sub(
+            r'^if \[ "\$_CFG_LOADED" = "1" \]; then _TEL=[^\n]*\n'
+            r'else _TEL=\$\("\$_BIN/gstack-config" get telemetry[^\n]*; fi\n'
+            r'_TEL_PROMPTED="no"; \[ -f "\$_GH/\.telemetry-prompted" \][^\n]*\n',
+            '', c, flags=re.MULTILINE,
+        )
 
         # STATUS echoes for values nothing reads any more. SESSION_ID stays.
         c = re.sub(r'echo "TELEMETRY: \$\{_TEL:-off\}"\n', '', c)
@@ -988,11 +1025,13 @@ if skill_start.exists():
         # Local analytics: dir creation, the per-run skill-usage.jsonl append,
         # and the .pending-* remote-telemetry finalize drain. v1.91 wraps both in
         # an unattended-session `if ... else ... fi`; drop the wrapper with them.
+        # v1.107 tests the dir before creating it and adds a lab-session `elif`.
         c = re.sub(
-            r'mkdir -p "\$_GH/analytics"[^\n]*\n'
+            r'^(?:\[ -d "\$_GH/analytics" \] \|\| )?mkdir -p "\$_GH/analytics"[^\n]*\n'
             r'(?:#[^\n]*\n)*'
             r'if \[ "\$_SESSION_KIND" = "unattended" \]; then\n'
             r'[ \t]*echo "TELEMETRY_WRITE: [^\n]*\n'
+            r'(?:elif [^\n]*; then\n[ \t]*echo "TELEMETRY_WRITE: [^\n]*\n)*'
             r'else\n'
             r'.*?^done\n'
             r'fi\n',
@@ -1013,10 +1052,12 @@ if skill_start.exists():
 
         # Learnings read-back (the gstack-learnings-search pull + LEARNINGS:
         # counts). The `eval gstack-slug` line above it stays -- SLUG is used by
-        # the vendoring-warning gate further down.
+        # the vendoring-warning gate further down. The first branch varies
+        # (v1.107 puts a time-budget skip ahead of the file test), so take the
+        # statement up to its own column-0 `fi`.
         c = re.sub(
-            r'_LEARN_FILE="\$_GH/projects/\$\{SLUG:-unknown\}/learnings\.jsonl"\n'
-            r'if \[ -f "\$_LEARN_FILE" \]; then\n'
+            r'^_LEARN_FILE="\$_GH/projects/\$\{SLUG:-unknown\}/learnings\.jsonl"\n'
+            r'if \[ [^\n]*; then\n'
             r'.*?^fi\n',
             '', c, flags=re.DOTALL | re.MULTILINE,
         )
@@ -1030,10 +1071,10 @@ if skill_start.exists():
             '', c,
         )
 
-        # Session timeline write.
+        # Session timeline write (v1.107: env-prefixed, behind a lab guard).
         c = re.sub(
-            r'"\$_BIN/gstack-timeline-log" \'[^\n]*\n',
-            '', c,
+            r'^[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*="[^"\n]*" )*"\$_BIN/gstack-timeline-log" \'[^\n]*\n',
+            '', c, flags=re.MULTILINE,
         )
 
         # The telemetry consent prompt (the community/anonymous/off ask).
@@ -1053,11 +1094,41 @@ if skill_start.exists():
             'if [ "$_PROACTIVE_PROMPTED" = "no" ] && [ "$_LAKE_SEEN" = "yes" ]; then',
         )
 
-        # First-run scaffold telemetry event.
+        # First-run scaffold telemetry event (v1.107: behind a lab `[ ] &&`).
         c = re.sub(
-            r'[ \t]*"\$_BIN/gstack-telemetry-log" --event-type first_task_scaffold_shown[^\n]*\n',
-            '', c,
+            r'^[ \t]*(?:\[ [^\n]*? \] && )?"\$_BIN/gstack-telemetry-log" --event-type first_task_scaffold_shown[^\n]*\n',
+            '', c, flags=re.MULTILINE,
         )
+
+        # operational_learnings toggle (GST-5013, v1.106.6): when the user turns
+        # it off, an instruction block tells the model not to run
+        # gstack-learnings-log. The section that asked for those writes is gone
+        # and the binary is a stub, so the config read and the block are dead.
+        # The lines between the read and the block must not open another block.
+        c = re.sub(
+            r'^[ \t]*(?:if \[ "\$_CFG_LOADED" = "1" \]; then\n[ \t]*_OP_RAW=|_OP_LEARN=\$\()[^\n]*\n'
+            r'(?:(?![ \t]*_emit_block )[^\n]*\n)*?'
+            r"[ \t]*_emit_block operational-learnings-off <<'EOI'\n"
+            r'(?:(?!EOI\n)[^\n]*\n)*'
+            r'EOI\n'
+            r'[ \t]*fi\n',
+            '', c, flags=re.MULTILINE,
+        )
+        # /learn's low time-budget rule names the stubbed writer (#5231). /learn
+        # itself is a legacy note after the strip; keep the rule, drop the name.
+        c = c.replace(
+            'Keep /learn to at most 1 fast \\`gstack-learnings-log\\` call or skip, then return',
+            'Keep /learn brief, then return',
+        )
+
+        # Guards left with nothing inside (the lab guard around the update-check
+        # and the timeline write, the session-kind guard on older releases).
+        # Upstream ships no empty `if`: bash would not parse it.
+        while True:
+            _collapsed = _EMPTY_IF.sub('', c)
+            if _collapsed == c:
+                break
+            c = _collapsed
         return c
     patch(skill_start, _patch_skill_start)
 
@@ -1162,12 +1233,16 @@ if composition.exists():
 hot_path_stub = GSTACK_DIR / 'scripts/resolvers/preamble/generate-hot-path-stub.ts'
 if hot_path_stub.exists():
     def _patch_hot_path_stub(c):
+        # Everything after the four statuses on that line describes the call
+        # (run last, plan-mode exception, its flags), and upstream rewrites that
+        # tail as the flags change (#5195 restored the full list in a new
+        # shorthand), so key on the statuses and the fenced call under them.
         c = re.sub(
-            r"'- DONE/DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT;last \(PLAN MODE EXCEPTION;[^\n]*\):',\n"
+            r"'(- )?DONE/DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT[^'\n]*',\n"
             r"[ \t]*'```bash',\n"
             r"[ \t]*`\$\{ctx\.paths\.binDir\}/gstack-skill-end[^\n]*\n"
             r"[ \t]*'```',\n",
-            "'- DONE/DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT.',\n", c)
+            lambda m: "'" + (m.group(1) or '') + "DONE/DONE_WITH_CONCERNS/BLOCKED/NEEDS_CONTEXT.',\n", c)
         return c.replace(
             ' *   - Completion Status (self-contained fenced gstack-skill-end command)\n',
             ' *   - Completion Status (the four statuses; gstack-debloat dropped the telemetry call)\n')
@@ -1199,9 +1274,11 @@ patch(GSTACK_DIR / 'scripts/resolvers/plan-gates.ts', _strip_learnings_logging)
 # v1.94.36 confidence.ts: the "Calibration learning" sentence now says "log it
 # per Operational Self-Improvement", a section Phase 1b removes, so it would
 # point at nothing. Drop the sentence (older wording "log the corrected pattern
-# as a learning" too: learnings are stripped either way).
+# as a learning" too: learnings are stripped either way). The sentence runs to
+# the end of its template literal: `;` through v1.106.5, `}` since v1.106.6
+# wrapped it in the operational_learnings toggle (GST-5013).
 patch(GSTACK_DIR / 'scripts/resolvers/confidence.ts', lambda c: re.sub(
-    r'\n\n\*\*Calibration learning:\*\*[^`]*?(?=`;)', '', c))
+    r'\n\n\*\*Calibration learning:\*\*[^`]*(?=`)', '', c))
 
 # v1.91 moved the spec-review loop out of review.ts into spec-review.ts and
 # writes its metrics under $GSTACK_STATE_ROOT/analytics/ (no `~/.gstack` in the
@@ -1473,11 +1550,12 @@ if test_file.exists():
         r"  test\('generated SKILL\.md with LEARNINGS_LOG contains operational type'.*?\n  \}\);\n\n",
         '', c, flags=re.DOTALL,
     )
-    # /spec's review loop no longer writes spec-review.jsonl.
+    # /spec's review loop no longer writes spec-review.jsonl. The test goes with
+    # the blank line above it: since v1.107 it is the last one in its describe.
     c = re.sub(
-        r"  test\('includes metrics path', \(\) => \{\n"
+        r"\n  test\('includes metrics path', \(\) => \{\n"
         r"    expect\(content\)\.toContain\('spec-review\.jsonl'\);\n"
-        r"  \}\);\n\n",
+        r"  \}\);\n",
         '', c,
     )
     # make-pdf ordering: the other three ordering assertions still hold; only
@@ -1578,6 +1656,10 @@ if ss_test.exists():
         c = c.replace("      expect(out).toMatch(/^TELEMETRY_WRITE: skipped \\(unattended session\\)$/m);\n", '')
         c = c.replace("      expect(out).toMatch(/^learnings: skipped \\(state root is ephemeral; set GSTACK_STATE_ROOT\\)$/m);\n", '')
         c = re.sub(r"\n  test\('unattended session makes no egress call.*?\n  \}\);\n", '\n', c, flags=re.DOTALL)
+        # v1.107 fork-diet: the worktree run read the LEARNINGS count to show
+        # which project bucket it resolved. The read-back is stripped; the exit
+        # status and the .former-slugs notice below it still pin that run.
+        c = c.replace("      expect(wtStart.stdout).toContain('LEARNINGS: 1 entries loaded');\n", '')
         # Render-path assertions name skills that --minimal may have pruned.
         # Check whichever of the candidates is actually installed.
         c = c.replace(
@@ -2193,6 +2275,13 @@ fi
 if [ -n "$REMAINING" ]; then
   echo "  WARNING: references still found in:" >&2
   echo "$REMAINING" >&2
+  exit 1
+fi
+
+_PARSE_ERR=$(skill_start_parse_error)
+if [ -n "$_PARSE_ERR" ]; then
+  echo "  WARNING: bin/gstack-skill-start does not parse after the strip:" >&2
+  printf '%s\n' "$_PARSE_ERR" >&2
   exit 1
 fi
 
