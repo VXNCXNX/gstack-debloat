@@ -353,9 +353,28 @@ TEXT_EDITS = [
     # the plan-report heading is gone; the completion summary goes in the plan file on its own
     (r' above the terminal\n`## GSTACK REVIEW REPORT`, replacing this review\'s earlier one\. Never write it inside\nthe report: the next plan review deletes and regenerates everything under that heading\.',
      ", replacing this review's earlier one."),
+    # Two pointers into what the plan-report removal deletes: "approval check 0" (item 0 of
+    # the EXIT PLAN MODE GATE) and the report's "Read-back gate". Keep what each asks that
+    # needs no report: per-issue approvals, and reading the saved plan back.
+    (r'Before summaries, review logs or next-step menus, run approval check 0 below\.',
+     "Before summaries or next-step menus, check approvals: each issue's remedy needs its own\n"
+     'AskUserQuestion call and answer. Never group distinct issues. DESIGN.md tokens and\n'
+     'navigation are not approval. Deferrals remain unresolved. If one is missing, ask and wait.'),
+    (r'; announce completion after the Read-back gate below\.',
+     '; announce completion only after you Read the saved plan file back and see the accepted changes in it.'),
     # the handoff's telemetry calls are deleted, so the prose that told the agent to run them goes too
-    (r', log the handoff, then invoke\nthe chosen skill via the \*\*Skill tool\*\* \(it auto-discovers the design doc\)\. In both log\ncommands, replace `SESSION_ID` with the value the skill-start output echoed:\n(?:On D, log declined and stop:\n)?',
-     ', invoke\nthe chosen skill via the **Skill tool** (it auto-discovers the design doc).\nOn D, stop.\n'),
+    (r', log the handoff, then invoke\nthe chosen skill via the \*\*Skill tool\*\* \(it auto-discovers the design doc\)\. In both log\ncommands, replace `SESSION_ID` with the value the skill-start output echoed:\n',
+     ', invoke\nthe chosen skill via the **Skill tool** (it auto-discovers the design doc).\n'),
+    # The decline line names its option (`On D` through v1.106, `On "Not now" (option D,
+    # or C when ...)` once uninstalled options are omitted); keep it, drop the log.
+    (r', log declined and stop:(?=\n)', ', stop.'),
+    # v1.107+ opt-in packs: the handoff filters its options by which skills are installed.
+    # That rule stays (standalone, only the extracted skills exist); the pack names and
+    # the `./setup --add-include` hint for getting a missing one do not apply here.
+    (r' \(for example, `/[a-z-]+` is in the opt-in `[a-z-]+`\s+pack and is absent on a default Core-10 install\)', ''),
+    (r', and note how to add it without replacing\s+saved packs: `\./setup --add-include [a-z-]+`', ''),
+    (r' \(or add `/[a-z-]+` without replacing saved packs: `\./setup --add-include [a-z-]+`\)', ''),
+    (r'(?<=; otherwise omit [A-Z]) and note `\./setup --add-include [a-z-]+`', ''),
     # what to fill into a review-log record whose call was deleted
     (r'(?m)^Substitute: TIMESTAMP .*?(?=^\d+\. )', ''),
     (r'(?m)^STATUS="clean" requires a completed review[^\n]*\n', ''),
@@ -733,8 +752,12 @@ def patch_templates(src, skills):
         # <skill>/sections/preamble.md that the rendered SKILL.md tells the agent
         # to Read. {{PREAMBLE}} is replaced below, so nothing points at the file
         # any more and the strip would not regenerate it: drop the stale copy.
+        # What marks it is a generated banner with no template of its own. The
+        # banner's wording is not stable: it named scripts/resolvers/preamble-hoist.ts
+        # through v1.106, and reads "AUTO-GENERATED from hoist" since the lean header.
         shared = os.path.join(src, skill, 'sections', 'preamble.md')
-        if os.path.isfile(shared) and 'preamble-hoist' in open(shared, errors='replace').read(400):
+        if (os.path.isfile(shared) and not os.path.isfile(shared + '.tmpl')
+                and open(shared, errors='replace').read(400).lstrip().startswith('<!-- AUTO-GENERATED')):
             os.remove(shared)
         for p in skill_templates(src, skill):
             text = open(p).read()
