@@ -522,7 +522,7 @@ if tel_prompt.exists():
 completion = GSTACK_DIR / 'scripts/resolvers/preamble/generate-completion-status.ts'
 if completion.exists():
     def _patch_completion(c):
-        # v1.106.6 (GST-5013) holds the section in a constant, behind the
+        # v1.109 (GST-5013) holds the section in a constant, behind the
         # operational_learnings toggle, declared ABOVE the "Completion Status
         # Protocol" text. Empty the constant first: the heading-to-heading
         # regex below would otherwise run from inside it to "## Telemetry" and
@@ -702,7 +702,7 @@ for _rl_tmpl in [
 
 learn_tmpl = GSTACK_DIR / 'learn/SKILL.md.tmpl'
 if learn_tmpl.exists():
-    # gstack v1.106.6 (GST-5013) ends every catalog description with "(gstack)"
+    # gstack v1.109 (GST-5013) ends every catalog description with "(gstack)"
     # and its suite fails a skill without it. Carry the tag when the template
     # being replaced has it (true again on a re-run, from this text).
     _tag = ' (gstack)' if '(gstack)' in learn_tmpl.read_text(encoding='utf-8').split('\n---\n', 1)[0] else ''
@@ -1100,13 +1100,16 @@ if skill_start.exists():
             '', c, flags=re.MULTILINE,
         )
 
-        # operational_learnings toggle (GST-5013, v1.106.6): when the user turns
+        # operational_learnings toggle (GST-5013, v1.109): when the user turns
         # it off, an instruction block tells the model not to run
         # gstack-learnings-log. The section that asked for those writes is gone
         # and the binary is a stub, so the config read and the block are dead.
+        # The read is an inline `if [ "$(gstack-config get ...)" = "off" ]` in
+        # v1.109, a batched-config if/else ahead of its own `if` since v1.110.3.
         # The lines between the read and the block must not open another block.
         c = re.sub(
-            r'^[ \t]*(?:if \[ "\$_CFG_LOADED" = "1" \]; then\n[ \t]*_OP_RAW=|_OP_LEARN=\$\()[^\n]*\n'
+            r'^[ \t]*(?:if \[ "\$_CFG_LOADED" = "1" \]; then\n[ \t]*_OP_RAW='
+            r'|if \[ "\$\("\$_BIN/gstack-config" get operational_learnings )[^\n]*\n'
             r'(?:(?![ \t]*_emit_block )[^\n]*\n)*?'
             r"[ \t]*_emit_block operational-learnings-off <<'EOI'\n"
             r'(?:(?!EOI\n)[^\n]*\n)*'
@@ -1275,7 +1278,7 @@ patch(GSTACK_DIR / 'scripts/resolvers/plan-gates.ts', _strip_learnings_logging)
 # per Operational Self-Improvement", a section Phase 1b removes, so it would
 # point at nothing. Drop the sentence (older wording "log the corrected pattern
 # as a learning" too: learnings are stripped either way). The sentence runs to
-# the end of its template literal: `;` through v1.106.5, `}` since v1.106.6
+# the end of its template literal: `;` before v1.109, `}` since v1.109
 # wrapped it in the operational_learnings toggle (GST-5013).
 patch(GSTACK_DIR / 'scripts/resolvers/confidence.ts', lambda c: re.sub(
     r'\n\n\*\*Calibration learning:\*\*[^`]*(?=`)', '', c))
